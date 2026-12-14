@@ -110,14 +110,15 @@ export default function ProductsPage() {
 
       <div className="bg-white rounded-xl shadow divide-y divide-stone-100">
         {visible.map((p) => (
-          <div key={p.id} className="px-4 py-2.5 flex items-center flex-wrap gap-x-3 gap-y-1.5">
+          <div key={p.id} className="px-4 py-2.5 flex items-center gap-3">
             <span className="flex-1 min-w-0 break-words text-sm">{p.name}</span>
             <select
               value={p.category_id ?? ''}
               onChange={(e) =>
                 updateProduct.mutate({ id: p.id, category_id: e.target.value ? Number(e.target.value) : null })
               }
-              className="w-full sm:w-auto order-last sm:order-none border border-stone-200 rounded-lg px-2 py-1 text-xs text-stone-600"
+              // Fixed width so a long category name truncates instead of overflowing.
+              className="w-[40%] max-w-44 shrink-0 border border-stone-200 rounded-lg px-2 py-1 text-xs text-stone-600"
             >
               <option value="">geen categorie</option>
               {categories.map((c) => (
