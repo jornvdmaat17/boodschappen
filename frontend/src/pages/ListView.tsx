@@ -189,7 +189,7 @@ function ListPage({ listId }: { listId: number }) {
   const checkedCount = list.items.filter((i) => i.checked).length;
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-24">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold">
@@ -307,15 +307,19 @@ function ListPage({ listId }: { listId: number }) {
         {list.items.length === 0 && <p className="text-sm text-stone-500 text-center py-6">Nog geen producten.</p>}
       </div>
 
-      <button
-        onClick={() => (done ? setCompleted.mutate(false) : finish())}
-        disabled={setCompleted.isPending}
-        className={`w-full rounded-xl py-2.5 font-medium shadow ${
-          done ? 'bg-stone-200 text-stone-700' : 'bg-emerald-600 text-white hover:bg-emerald-700'
-        }`}
-      >
-        {done ? 'Heropenen' : 'Lijst afronden ✓'}
-      </button>
+      <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-stone-200 p-3">
+        <div className="max-w-3xl mx-auto">
+          <button
+            onClick={() => (done ? setCompleted.mutate(false) : finish())}
+            disabled={setCompleted.isPending}
+            className={`w-full rounded-xl py-2.5 font-medium ${
+              done ? 'bg-stone-200 text-stone-700' : 'bg-emerald-600 text-white hover:bg-emerald-700'
+            }`}
+          >
+            {done ? 'Heropenen' : 'Lijst afronden ✓'}
+          </button>
+        </div>
+      </div>
 
       {finishing && (
         <FinishListModal
