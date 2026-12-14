@@ -9,9 +9,18 @@ import type { Recipe, RecipeProduct } from '../types';
 export default function RecipesPage() {
   const [editing, setEditing] = useState<Recipe | 'new' | null>(null);
   const [importing, setImporting] = useState(false);
+  const [search, setSearch] = useState('');
   const queryClient = useQueryClient();
 
   const { data: recipes = [] } = useQuery<Recipe[]>({ queryKey: ['recipes'], queryFn: () => api('/recipes') });
+
+  // Matches the recipe name or any of its ingredients, case- and accent-insensitive.
+  const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const terms = norm(search).split(/\s+/).filter(Boolean);
+  const shown = recipes.filter((r) => {
+    const haystack = norm([r.name, ...r.products.map((p) => p.name)].join(' '));
+    return terms.every((t) => haystack.includes(t));
+  });
 
   const deleteRecipe = useMutation({
     mutationFn: (id: number) => api(`/recipes/${id}`, { method: 'DELETE' }),
@@ -49,8 +58,20 @@ export default function RecipesPage() {
         />
       )}
 
+      {recipes.length > 0 && (
+        <div className="relative">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="🔍 Zoek op recept of ingrediënt..."
+            className="w-full border border-stone-300 rounded-lg px-3 py-2 text-sm bg-white"
+          />
+        </div>
+      )}
+
       <div className="space-y-2">
-        {recipes.map((r) => (
+        {shown.map((r) => (
           <div key={r.id} className="bg-white rounded-xl shadow p-4">
             <div className="flex items-center justify-between">
               <h2 className="font-medium">
@@ -99,6 +120,9 @@ export default function RecipesPage() {
           </div>
         ))}
         {recipes.length === 0 && <p className="text-sm text-stone-500">Nog geen recepten.</p>}
+        {recipes.length > 0 && shown.length === 0 && (
+          <p className="text-sm text-stone-500">Geen recepten gevonden voor "{search}".</p>
+        )}
       </div>
     </div>
   );

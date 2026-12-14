@@ -123,6 +123,27 @@ listsRouter.get('/menu/today', async (_req, res) => {
   res.json(rows[0]);
 });
 
+// The whole meal plan of the weekly list covering this week (same list as /menu/today).
+listsRouter.get('/menu/week', async (_req, res) => {
+  const { rows: lists } = await query(
+    `SELECT sl.id, sl.shopping_date FROM shopping_lists sl
+     JOIN weekly_meal_plans wmp ON wmp.shopping_list_id = sl.id
+     WHERE sl.type = 'weekly' AND sl.shopping_date BETWEEN CURRENT_DATE - 6 AND CURRENT_DATE
+     ORDER BY sl.shopping_date DESC, sl.created_at DESC
+     LIMIT 1`
+  );
+  if (lists.length === 0) return res.json(null);
+  const { rows: days } = await query(
+    `SELECT mpd.day_of_week, mpd.recipe_id, mpd.special, r.name AS recipe_name
+     FROM weekly_meal_plans wmp
+     JOIN meal_plan_days mpd ON mpd.meal_plan_id = wmp.id
+     LEFT JOIN recipes r ON r.id = mpd.recipe_id
+     WHERE wmp.shopping_list_id = $1 ORDER BY mpd.day_of_week`,
+    [lists[0].id]
+  );
+  res.json({ list_id: lists[0].id, shopping_date: lists[0].shopping_date, days });
+});
+
 listsRouter.get('/:id', async (req, res) => {
   const { rows: listRows } = await query(
     'SELECT sl.*, s.name AS store_name FROM shopping_lists sl JOIN stores s ON s.id = sl.store_id WHERE sl.id = $1',

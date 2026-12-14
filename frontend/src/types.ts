@@ -81,6 +81,18 @@ export interface TodayMenu {
   description: string | null;
 }
 
+export interface RecipeStat {
+  recipe_id: number;
+  times: number;
+  last_planned: string | null;
+}
+
+export interface WeekMenu {
+  list_id: number;
+  shopping_date: string;
+  days: MealPlanDay[];
+}
+
 export const SPECIAL_DAYS = [
   { value: 'uit_eten', label: '🍴 Uit eten' },
   { value: 'jorn', label: '👤 Jorn alleen' },

@@ -6,10 +6,10 @@ import { api } from '../api/client';
 import { useListRoom } from '../hooks/useSocket';
 import ProductPicker from '../components/ProductPicker';
 import QtyControl from '../components/QtyControl';
-import OptionalItemsModal from '../components/OptionalItemsModal';
+import OptionalItemsModal, { type OptionalProduct } from '../components/OptionalItemsModal';
 import ImportRecipeModal from '../components/ImportRecipeModal';
 import { DAY_NAMES, SPECIAL_DAYS, formatDate } from '../types';
-import type { ShoppingListDetail, Recipe, ListItem, RecipeProduct, MealPlanDay } from '../types';
+import type { ShoppingListDetail, Recipe, ListItem, MealPlanDay } from '../types';
 
 export default function ListViewPage() {
   const { id } = useParams();
@@ -296,7 +296,7 @@ function MealPlanEditor({
   disabled: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [asking, setAsking] = useState<{ day: number; recipeId: number; products: RecipeProduct[] } | null>(
+  const [asking, setAsking] = useState<{ day: number; recipeId: number; products: OptionalProduct[] } | null>(
     null
   );
   const [aiDay, setAiDay] = useState<number | null>(null);
@@ -321,6 +321,7 @@ function MealPlanEditor({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['list', listId] });
       queryClient.invalidateQueries({ queryKey: ['today-menu'] });
+      queryClient.invalidateQueries({ queryKey: ['week-menu'] });
     },
   });
 
@@ -330,7 +331,9 @@ function MealPlanEditor({
     }
     const recipeId = value ? Number(value) : null;
     const recipe = recipeId ? recipes.find((r) => r.id === recipeId) : null;
-    const optionals = recipe?.products.filter((p) => p.optional) ?? [];
+    const optionals = (recipe?.products ?? [])
+      .filter((p) => p.optional)
+      .map((p) => ({ ...p, recipes: [recipe!.name] }));
     if (recipeId && optionals.length > 0) setAsking({ day, recipeId, products: optionals });
     else updateDay.mutate({ day, recipe_id: recipeId, special: null, optional_include: [] });
   }
@@ -415,11 +418,11 @@ function MealPlanEditor({
 }
 
 function RecipeAdder({ onAdd }: { onAdd: (id: number, optionalInclude: number[]) => void }) {
-  const [asking, setAsking] = useState<{ recipeId: number; products: RecipeProduct[] } | null>(null);
+  const [asking, setAsking] = useState<{ recipeId: number; products: OptionalProduct[] } | null>(null);
   const { data: recipes = [] } = useQuery<Recipe[]>({ queryKey: ['recipes'], queryFn: () => api('/recipes') });
 
   function pick(recipe: Recipe) {
-    const optionals = recipe.products.filter((p) => p.optional);
+    const optionals = recipe.products.filter((p) => p.optional).map((p) => ({ ...p, recipes: [recipe.name] }));
     if (optionals.length > 0) setAsking({ recipeId: recipe.id, products: optionals });
     else onAdd(recipe.id, []);
   }

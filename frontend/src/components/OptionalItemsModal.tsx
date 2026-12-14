@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import type { RecipeProduct } from '../types';
 
+// A "sometimes needed" product plus the names of the recipes it comes from.
+export type OptionalProduct = RecipeProduct & { recipes: string[] };
+
 // Asks which "sometimes needed" recipe products to include; all start checked.
 export default function OptionalItemsModal({
   products,
   onConfirm,
   onClose,
 }: {
-  products: RecipeProduct[];
+  products: OptionalProduct[];
   onConfirm: (includeIds: number[]) => void;
   onClose: () => void;
 }) {
@@ -46,6 +49,9 @@ export default function OptionalItemsModal({
               <span className="text-sm">
                 {p.quantity >= 2 && <b className="text-emerald-700 mr-1">{p.quantity}×</b>}
                 {p.name}
+                {p.recipes.length > 0 && (
+                  <span className="block text-xs text-stone-500">voor {p.recipes.join(', ')}</span>
+                )}
               </span>
             </label>
           ))}

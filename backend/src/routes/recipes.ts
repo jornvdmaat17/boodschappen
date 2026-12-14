@@ -130,6 +130,22 @@ async function askWorkersAi(
 
 // Generates a recipe with Cloudflare Workers AI, steered towards the household's
 // existing product names so the ingredient matching lands automatically.
+// How often and how recently each recipe was planned on a weekly list, used to
+// suggest something we haven't eaten in a while. "times" counts the last 12 weeks.
+recipesRouter.get('/stats', async (_req, res) => {
+  const { rows } = await query(
+    `SELECT r.id AS recipe_id,
+       COUNT(mpd.recipe_id) FILTER (WHERE sl.shopping_date >= CURRENT_DATE - 84)::int AS times,
+       MAX(sl.shopping_date) AS last_planned
+     FROM recipes r
+     LEFT JOIN meal_plan_days mpd ON mpd.recipe_id = r.id
+     LEFT JOIN weekly_meal_plans wmp ON wmp.id = mpd.meal_plan_id
+     LEFT JOIN shopping_lists sl ON sl.id = wmp.shopping_list_id
+     GROUP BY r.id`
+  );
+  res.json(rows);
+});
+
 recipesRouter.post('/generate', async (req, res) => {
   const { prompt, avoid } = req.body || {};
   // avoid entries: recipe names (string) or {name, products: string[]}

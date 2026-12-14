@@ -1,13 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import ProductPicker from '../components/ProductPicker';
 import QtyControl from '../components/QtyControl';
-import OptionalItemsModal from '../components/OptionalItemsModal';
+import OptionalItemsModal, { type OptionalProduct } from '../components/OptionalItemsModal';
 import ImportRecipeModal from '../components/ImportRecipeModal';
 import { DAY_NAMES, SPECIAL_DAYS } from '../types';
-import type { Recipe, Store, RecipeProduct } from '../types';
+import type { Recipe, Store, RecipeProduct, RecipeStat } from '../types';
 
 interface DayChoice {
   recipe_id: number | null;
@@ -20,24 +20,95 @@ function nextSunday(): string {
   return d.toISOString().slice(0, 10);
 }
 
+// The half-filled planner is kept in localStorage, so leaving the page (e.g. to
+// add a recipe or product) and coming back doesn't lose it. Cleared once the
+// list is created.
+const DRAFT_KEY = 'weekly-draft';
+
+interface Draft {
+  storeId: number | '';
+  shoppingDate: string;
+  days: DayChoice[];
+}
+
+function loadDraft(): Draft {
+  const fresh: Draft = {
+    storeId: '',
+    shoppingDate: nextSunday(),
+    days: Array.from({ length: 7 }, () => ({ recipe_id: null, special: null })),
+  };
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (!d || !Array.isArray(d.days) || d.days.length !== 7) return fresh;
+    // A draft for a shopping day that has already passed is stale.
+    const today = new Date().toISOString().slice(0, 10);
+    return { ...d, shoppingDate: d.shoppingDate >= today ? d.shoppingDate : fresh.shoppingDate };
+  } catch {
+    return fresh;
+  }
+}
+
 export default function WeeklyCreatePage() {
-  const [storeId, setStoreId] = useState<number | ''>('');
-  const [shoppingDate, setShoppingDate] = useState(nextSunday());
-  const [days, setDays] = useState<DayChoice[]>(
-    Array.from({ length: 7 }, () => ({ recipe_id: null, special: null }))
-  );
+  const [draft] = useState(loadDraft);
+  const [storeId, setStoreId] = useState<number | ''>(draft.storeId);
+  const [shoppingDate, setShoppingDate] = useState(draft.shoppingDate);
+  const [days, setDays] = useState<DayChoice[]>(draft.days);
+
+  useEffect(() => {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ storeId, shoppingDate, days }));
+  }, [storeId, shoppingDate, days]);
 
   function setDay(day: number, choice: DayChoice) {
     setDays((prev) => prev.map((d, i) => (i === day ? choice : d)));
   }
   const [newRecipeForDay, setNewRecipeForDay] = useState<number | null>(null);
   const [aiForDay, setAiForDay] = useState<number | null>(null);
-  const [askOptional, setAskOptional] = useState<RecipeProduct[] | null>(null);
+  const [askOptional, setAskOptional] = useState<OptionalProduct[] | null>(null);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data: stores = [] } = useQuery<Store[]>({ queryKey: ['stores'], queryFn: () => api('/stores') });
-  const { data: recipes = [] } = useQuery<Recipe[]>({ queryKey: ['recipes'], queryFn: () => api('/recipes') });
+  const { data: stores = [], isSuccess: storesLoaded } = useQuery<Store[]>({
+    queryKey: ['stores'],
+    queryFn: () => api('/stores'),
+  });
+  const { data: recipes = [], isSuccess: recipesLoaded } = useQuery<Recipe[]>({
+    queryKey: ['recipes'],
+    queryFn: () => api('/recipes'),
+  });
+
+  const { data: stats = [] } = useQuery<RecipeStat[]>({
+    queryKey: ['recipe-stats'],
+    queryFn: () => api('/recipes/stats'),
+  });
+
+  // 🎲 Pick a random recipe from the ones we've eaten least (fewest times in the
+  // last 12 weeks, then longest ago), skipping what's already planned this week.
+  function rollDice(day: number) {
+    const byId = new Map(stats.map((st) => [st.recipe_id, st]));
+    const planned = new Set(days.map((d) => d.recipe_id));
+    const candidates = recipes
+      .filter((r) => !planned.has(r.id))
+      .map((r) => ({ r, times: byId.get(r.id)?.times ?? 0, last: byId.get(r.id)?.last_planned ?? '' }))
+      .sort((a, b) => a.times - b.times || a.last.localeCompare(b.last));
+    if (candidates.length === 0) return;
+    const pool = candidates.slice(0, Math.max(3, Math.ceil(candidates.length / 3)));
+    const pick = pool[Math.floor(Math.random() * pool.length)].r;
+    setDay(day, { recipe_id: pick.id, special: null });
+  }
+
+  // Drop draft references to recipes or a store deleted in the meantime.
+  useEffect(() => {
+    if (!recipesLoaded) return;
+    const known = new Set(recipes.map((r) => r.id));
+    setDays((prev) =>
+      prev.some((d) => d.recipe_id !== null && !known.has(d.recipe_id))
+        ? prev.map((d) => (d.recipe_id !== null && !known.has(d.recipe_id) ? { ...d, recipe_id: null } : d))
+        : prev
+    );
+  }, [recipesLoaded, recipes]);
+  useEffect(() => {
+    if (storesLoaded && storeId !== '' && !stores.some((s) => s.id === storeId)) setStoreId('');
+  }, [storesLoaded, stores, storeId]);
 
   const createList = useMutation({
     mutationFn: (optional_include: number[]) =>
@@ -52,17 +123,25 @@ export default function WeeklyCreatePage() {
         }),
       }),
     onSuccess: (list: any) => {
+      localStorage.removeItem(DRAFT_KEY);
+      queryClient.invalidateQueries({ queryKey: ['recipe-stats'] });
       queryClient.invalidateQueries({ queryKey: ['lists'] });
       queryClient.invalidateQueries({ queryKey: ['today-menu'] });
+      queryClient.invalidateQueries({ queryKey: ['week-menu'] });
       navigate(`/list/${list.id}`);
     },
   });
 
   function generate() {
     const selected = recipes.filter((r) => days.some((d) => d.recipe_id === r.id));
-    const optionals = new Map<number, RecipeProduct>();
+    const optionals = new Map<number, OptionalProduct>();
     for (const r of selected) {
-      for (const p of r.products) if (p.optional) optionals.set(p.id, p);
+      for (const p of r.products) {
+        if (!p.optional) continue;
+        const existing = optionals.get(p.id);
+        if (existing) existing.recipes.push(r.name);
+        else optionals.set(p.id, { ...p, recipes: [r.name] });
+      }
     }
     if (optionals.size > 0) setAskOptional([...optionals.values()]);
     else createList.mutate([]);
@@ -132,6 +211,13 @@ export default function WeeklyCreatePage() {
               title="Nieuw recept"
             >
               + nieuw
+            </button>
+            <button
+              onClick={() => rollDice(day)}
+              className="text-sm"
+              title="Willekeurig recept dat we niet vaak eten"
+            >
+              🎲
             </button>
             <button
               onClick={() => setAiForDay(day)}
