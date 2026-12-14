@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -9,13 +9,20 @@ import QtyControl from '../components/QtyControl';
 import OptionalItemsModal, { type OptionalProduct } from '../components/OptionalItemsModal';
 import ImportRecipeModal from '../components/ImportRecipeModal';
 import { DAY_NAMES, SPECIAL_DAYS, formatDate } from '../types';
-import type { ShoppingListDetail, Recipe, ListItem, MealPlanDay } from '../types';
+import type { ShoppingListDetail, Recipe, ListItem, MealPlanDay, Store } from '../types';
 
+// Keyed by id so moving from one list to another (e.g. to the leftovers quick
+// list) starts with fresh page state.
 export default function ListViewPage() {
   const { id } = useParams();
-  const listId = Number(id);
+  return <ListPage key={id} listId={Number(id)} />;
+}
+
+function ListPage({ listId }: { listId: number }) {
   const [showMealPlan, setShowMealPlan] = useState(false);
   const [showAddRecipe, setShowAddRecipe] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const prevComplete = useRef<Record<string, boolean> | null>(null);
   const prevAllDone = useRef<boolean | null>(null);
@@ -96,6 +103,34 @@ export default function ListViewPage() {
     },
   });
 
+  // Finish this list and put the unticked items on a new quick list.
+  const moveLeftovers = useMutation({
+    mutationFn: async (store_id: number) => {
+      const leftovers = (list?.items ?? []).filter((i) => !i.checked);
+      const quick = await api<{ id: number }>('/shopping-lists', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'quick',
+          store_id,
+          items: leftovers.map((i) => ({ product_id: i.product_id, quantity: i.quantity })),
+        }),
+      });
+      await api(`/shopping-lists/${listId}`, { method: 'PUT', body: JSON.stringify({ completed: true }) });
+      return quick;
+    },
+    onSuccess: (quick) => {
+      setFinishing(false);
+      queryClient.invalidateQueries({ queryKey: ['list', listId] });
+      queryClient.invalidateQueries({ queryKey: ['lists'] });
+      navigate(`/list/${quick.id}`);
+    },
+  });
+
+  function finish() {
+    if (list && list.items.some((i) => !i.checked)) setFinishing(true);
+    else setCompleted.mutate(true);
+  }
+
   const setDate = useMutation({
     mutationFn: (shopping_date: string) =>
       api(`/shopping-lists/${listId}`, { method: 'PUT', body: JSON.stringify({ shopping_date }) }),
@@ -127,6 +162,8 @@ export default function ListViewPage() {
         }
       }
       if (allDone && prevAllDone.current === false) {
+        // Everything ticked off: the list is done.
+        if (!list?.completed_at) setCompleted.mutate(true);
         confetti({ particleCount: 90, angle: 60, spread: 70, origin: { x: 0, y: 0.7 } });
         confetti({ particleCount: 90, angle: 120, spread: 70, origin: { x: 1, y: 0.7 } });
         setTimeout(
@@ -152,7 +189,7 @@ export default function ListViewPage() {
   const checkedCount = list.items.filter((i) => i.checked).length;
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-4 pb-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold">
@@ -270,17 +307,106 @@ export default function ListViewPage() {
         {list.items.length === 0 && <p className="text-sm text-stone-500 text-center py-6">Nog geen producten.</p>}
       </div>
 
-      <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-stone-200 p-3">
-        <div className="max-w-3xl mx-auto">
-          <button
-            onClick={() => setCompleted.mutate(!done)}
-            className={`w-full rounded-xl py-2.5 font-medium ${
-              done ? 'bg-stone-200 text-stone-700' : 'bg-emerald-600 text-white hover:bg-emerald-700'
-            }`}
-          >
-            {done ? 'Heropenen' : 'Lijst afronden ✓'}
-          </button>
-        </div>
+      <button
+        onClick={() => (done ? setCompleted.mutate(false) : finish())}
+        disabled={setCompleted.isPending}
+        className={`w-full rounded-xl py-2.5 font-medium shadow ${
+          done ? 'bg-stone-200 text-stone-700' : 'bg-emerald-600 text-white hover:bg-emerald-700'
+        }`}
+      >
+        {done ? 'Heropenen' : 'Lijst afronden ✓'}
+      </button>
+
+      {finishing && (
+        <FinishListModal
+          leftoverCount={list.items.filter((i) => !i.checked).length}
+          defaultStoreId={list.store_id}
+          busy={moveLeftovers.isPending || setCompleted.isPending}
+          onClose={() => setFinishing(false)}
+          onJustFinish={() => {
+            setCompleted.mutate(true);
+            setFinishing(false);
+          }}
+          onMove={(storeId) => moveLeftovers.mutate(storeId)}
+        />
+      )}
+    </div>
+  );
+}
+
+// Asked when finishing a list that still has unticked items: copy them to a new
+// quick list (for which store?) or just finish.
+function FinishListModal({
+  leftoverCount,
+  defaultStoreId,
+  busy,
+  onClose,
+  onJustFinish,
+  onMove,
+}: {
+  leftoverCount: number;
+  defaultStoreId: number;
+  busy: boolean;
+  onClose: () => void;
+  onJustFinish: () => void;
+  onMove: (storeId: number) => void;
+}) {
+  const [pickingStore, setPickingStore] = useState(false);
+  const { data: stores = [] } = useQuery<Store[]>({ queryKey: ['stores'], queryFn: () => api('/stores') });
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-30" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-lg p-5 w-full max-w-md space-y-3" onClick={(e) => e.stopPropagation()}>
+        <h2 className="font-bold">Lijst afronden</h2>
+        {!pickingStore ? (
+          <>
+            <p className="text-sm text-stone-600">
+              Er {leftoverCount === 1 ? 'is nog 1 product' : `zijn nog ${leftoverCount} producten`} niet afgevinkt.
+              Wil je die naar een snelle lijst kopiëren?
+            </p>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                onClick={() => setPickingStore(true)}
+                className="w-full py-2.5 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
+              >
+                Ja, kopieer naar snelle lijst
+              </button>
+              <button
+                onClick={onJustFinish}
+                disabled={busy}
+                className="w-full py-2.5 text-sm bg-stone-100 text-stone-700 rounded-lg hover:bg-stone-200"
+              >
+                Nee, gewoon afronden
+              </button>
+              <button onClick={onClose} className="w-full py-2 text-sm text-stone-500">
+                Annuleren
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-stone-600">Voor welke winkel?</p>
+            <div className="flex gap-2 flex-wrap">
+              {stores.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => onMove(s.id)}
+                  disabled={busy}
+                  className={`px-4 py-2 rounded-lg text-sm disabled:opacity-50 ${
+                    s.id === defaultStoreId ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-100 hover:bg-emerald-100'
+                  }`}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <button onClick={() => setPickingStore(false)} className="px-4 py-2 text-sm text-stone-500">
+                ← Terug
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -66,7 +66,7 @@ async function addOptionalFromMealPlan(client: PoolClient, listId: number, produ
 }
 
 listsRouter.post('/', async (req, res) => {
-  const { type, store_id, days, optional_include, shopping_date } = req.body || {};
+  const { type, store_id, days, optional_include, shopping_date, items } = req.body || {};
   if (!['weekly', 'quick'].includes(type)) return res.status(400).json({ error: 'type must be weekly or quick' });
   if (!store_id) return res.status(400).json({ error: 'store_id required' });
 
@@ -93,6 +93,15 @@ listsRouter.post('/', async (req, res) => {
       }
       await syncAutoItems(client, list.id);
       await addOptionalFromMealPlan(client, list.id, optional_include || []);
+    }
+    // Starting items, e.g. the leftovers of a list that was finished without them.
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item?.product_id) continue;
+      await client.query(
+        `INSERT INTO shopping_list_items (shopping_list_id, product_id, source, quantity)
+         VALUES ($1, $2, 'manual', $3) ON CONFLICT (shopping_list_id, product_id) DO NOTHING`,
+        [list.id, item.product_id, Math.max(1, Number(item.quantity) || 1)]
+      );
     }
     await client.query('COMMIT');
     res.status(201).json(list);
