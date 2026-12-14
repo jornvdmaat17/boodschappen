@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { RecipeForm } from './Recipes';
 import { DAY_NAMES, formatDate, specialLabel } from '../types';
 import type { Recipe, ShoppingListSummary, Store, TodayMenu, WeekMenu } from '../types';
 
@@ -201,6 +202,17 @@ export default function DashboardPage() {
 function RecipeModal({ recipeId, onClose }: { recipeId: number; onClose: () => void }) {
   const { data: recipes, isLoading } = useQuery<Recipe[]>({ queryKey: ['recipes'], queryFn: () => api('/recipes') });
   const recipe = recipes?.find((r) => r.id === recipeId);
+  const [editing, setEditing] = useState(false);
+
+  if (editing && recipe) {
+    return (
+      <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-30" onClick={onClose}>
+        <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl" onClick={(e) => e.stopPropagation()}>
+          <RecipeForm recipe={recipe} onClose={() => setEditing(false)} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-30" onClick={onClose}>
@@ -246,7 +258,15 @@ function RecipeModal({ recipeId, onClose }: { recipeId: number; onClose: () => v
             </div>
           </>
         )}
-        <div className="flex justify-end pt-1">
+        <div className="flex justify-end gap-2 pt-1">
+          {recipe && (
+            <button
+              onClick={() => setEditing(true)}
+              className="px-4 py-2 text-sm text-emerald-700 font-medium"
+            >
+              ✏️ Bewerken
+            </button>
+          )}
           <button onClick={onClose} className="px-4 py-2 text-sm text-stone-600">
             Sluiten
           </button>

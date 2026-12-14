@@ -143,7 +143,7 @@ function Description({ text }: { text: string }) {
   );
 }
 
-function RecipeForm({ recipe, onClose }: { recipe: Recipe | null; onClose: () => void }) {
+export function RecipeForm({ recipe, onClose }: { recipe: Recipe | null; onClose: () => void }) {
   const [name, setName] = useState(recipe?.name ?? '');
   const [sourceUrl, setSourceUrl] = useState(recipe?.source_url ?? '');
   const [description, setDescription] = useState(recipe?.description ?? '');
@@ -170,6 +170,9 @@ function RecipeForm({ recipe, onClose }: { recipe: Recipe | null; onClose: () =>
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recipes'] });
+      // The dashboard shows recipe names in tonight's card and the week menu.
+      queryClient.invalidateQueries({ queryKey: ['today-menu'] });
+      queryClient.invalidateQueries({ queryKey: ['week-menu'] });
       onClose();
     },
   });
